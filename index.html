@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII EYE 👁</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #050508; overflow: hidden; cursor: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #help {
+    position: fixed; left: 12px; bottom: 10px;
+    color: #444; font: 12px Consolas, monospace; user-select: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="help">mouse = it watches you &nbsp;|&nbsp; space = blink &nbsp;|&nbsp; G = glitch &nbsp;|&nbsp; F = fullscreen</div>
+
+<script>
+/*
+  ascii eye
+  ---------
+  an eyeball made of punctuation. it follows your cursor.
+  no libraries, no images, no sleep.
+
+  by niyi  (ig: @cyz_niy1)
+*/
+
+// tweak these if you're brave
+const COLS = 140;
+const ROWS = 48;
+const RAMP = " .:-=+*#%@";   // darkest -> brightest. the @ is doing a lot of heavy lifting
+const EYE_SIZE = 0.44;
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+
+let cw, ch;              // size of one character cell in pixels
+let U = [], V = [];      // where each cell sits in "eyeball space"
+let DUST = [];           // the floating specks. purely vibes
+
+function setup() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * dpr;
+  canvas.height = innerHeight * dpr;
+  cw = canvas.width / COLS;
+  ch = canvas.height / ROWS;
+
+  ctx.font = `bold ${Math.floor(ch * 0.9)}px Consolas, "Courier New", monospace`;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "center";
+
+  // characters are taller than they are wide, so stretch y or the eye
+  // comes out looking like it just heard bad news
+  const stretch = ch / cw;
+  const scale = COLS * EYE_SIZE;
+  U = []; V = []; DUST = [];
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      U.push((c + 0.5 - COLS / 2) / scale);
+      V.push(((r + 0.5) - ROWS / 2) * stretch / scale);
+      DUST.push(Math.random() < 0.012);
+    }
+  }
+}
+addEventListener("resize", setup);
+setup();
+
+// returns [brightness, r, g, b] for one cell, or null for "nothing here"
+function shade(u, v, t, gx, gy, open, pupil, dust) {
+  // eyelids = two curves. open goes 1 -> 0 when blinking
+  const b = Math.max(0, 1 - u * u);
+  const top = 0.46 * open * Math.pow(b, 0.8);
+  const bot = 0.38 * open * Math.pow(b, 0.9);
+  const inEye = v > -top && v < bot && Math.abs(u) < 1;
+
+  if (!inEye) {
+    // lashes. yes they're just sine waves. no i won't elaborate
+    if (open > 0.2 && v < -top && v > -top - 0.1 && Math.abs(u) < 0.9 && Math.sin(u * 55) > 0.88)
+      return [0.7, 220, 215, 215];
+    if (dust && Math.random() < 0.6)
+      return [0.35 + Math.random() * 0.3, 200, 200, 200];
+    return null;
+  }
+
+  // lid outline
+  if (Math.min(v + top, bot - v) < 0.03) return [0.85, 240, 235, 235];
+
+  // the little shine. makes it look alive (and slightly judgemental)
+  const sx = u - (gx - 0.1), sy = v - (gy - 0.1);
+  if (sx * sx + sy * sy < 0.0025) return [1, 255, 255, 255];
+
+  const dx = u - gx, dy = v - gy;
+  const d = Math.hypot(dx, dy);
+  const ang = Math.atan2(dy, dx);
+  const IRIS = 0.36;
+
+  if (d < pupil) return null; // the void
+
+  if (d < IRIS) {
+    // iris streaks. 36 because 35 looked weird and 37 looked weirder
+    const s = 0.5 + 0.5 * Math.sin(ang * 36 + 3 * Math.sin(ang * 5 + t * 0.3));
+    const k = (d - pupil) / (IRIS - pupil);
+    let bright = 0.6 + 0.4 * s * (1 - 0.3 * k);
+    if (k > 0.88) bright *= 0.45;           // dark ring around the iris
+    if (k < 0.18) return [bright, 255, 120, 80];
+    return [bright, 200 + 55 * s, 25 + 45 * s, 45 + 35 * s];
+  }
+
+  // bloodshot veins. this eye has not slept since 2019
+  const wave = Math.sin(ang * 11 + 2.5 * Math.sin(d * 9 - ang * 4) + 0.15 * Math.sin(t));
+  if (wave > 0.7 + 0.35 * (d - IRIS)) return [0.95, 235, 35, 50];
+
+  return [0.25 + 0.4 * (1 - Math.abs(u)), 200, 195, 200]; // plain white bit
+}
+
+// ---- state ----
+let gx = 0, gy = 0;          // where the eye is looking now
+let tx = 0, ty = 0;          // where it WANTS to look
+let lastMouse = 0, nextLook = 1;
+let nextBlink = 2 + Math.random() * 3, blinkAt = -10;
+let glitchTill = 0;
+
+const start = performance.now();
+const secs = () => (performance.now() - start) / 1000;
+
+addEventListener("mousemove", e => {
+  tx = Math.max(-0.3, Math.min(0.3, (e.clientX / innerWidth - 0.5) * 0.8));
+  ty = Math.max(-0.1, Math.min(0.1, (e.clientY / innerHeight - 0.5) * 0.3));
+  lastMouse = secs();
+});
+
+addEventListener("keydown", e => {
+  if (e.code === "Space") { blinkAt = secs(); e.preventDefault(); }
+  if (e.key.toLowerCase() === "g") glitchTill = secs() + 0.6;
+  if (e.key.toLowerCase() === "f") {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+});
+
+function draw() {
+  const t = secs();
+
+  // you stopped moving the mouse? fine. it'll look around on its own
+  if (t - lastMouse > 2 && t > nextLook) {
+    tx = (Math.random() * 2 - 1) * 0.28;
+    ty = (Math.random() * 2 - 1) * 0.08;
+    nextLook = t + 0.8 + Math.random() * 1.7;
+  }
+  gx += (tx - gx) * 0.25;
+  gy += (ty - gy) * 0.25;
+
+  // blinking (humans do it every few seconds, so does this guy)
+  if (t > nextBlink) { blinkAt = t; nextBlink = t + 2.5 + Math.random() * 3.5; }
+  const p = (t - blinkAt) / 0.28;
+  const open = p >= 0 && p <= 1 ? 1 - Math.sin(Math.PI * p) : 1;
+
+  const pupil = 0.13 + 0.025 * Math.sin(t * 1.3); // pupil breathing. creepy? yes. intended? also yes
+
+  // glitch: shove random rows sideways like a cheap VHS tape
+  const shove = new Array(ROWS).fill(0);
+  const bands = t < glitchTill ? 8 : (Math.random() < 0.05 ? 1 + Math.floor(Math.random() * 3) : 0);
+  for (let i = 0; i < bands; i++) {
+    const r0 = Math.floor(Math.random() * ROWS);
+    const amt = Math.floor(Math.random() * 25) - 12;
+    const h = 1 + Math.floor(Math.random() * 4);
+    for (let r = r0; r < Math.min(ROWS, r0 + h); r++) shove[r] = amt;
+  }
+
+  ctx.fillStyle = "#050508";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const top = RAMP.length - 1;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const i = r * COLS + c;
+      const px = shade(U[i], V[i], t, gx, gy, open, pupil, DUST[i]);
+      if (!px) continue;
+
+      // a bit of random jitter so the characters shimmer
+      const k = Math.max(0, Math.min(top, Math.floor(px[0] * top + (Math.random() - 0.5) * 0.6)));
+      if (!k) continue;
+
+      ctx.fillStyle = `rgb(${px[1] | 0},${px[2] | 0},${px[3] | 0})`;
+      const col = (c + shove[r] + COLS) % COLS;
+      ctx.fillText(RAMP[k], (col + 0.5) * cw, r * ch);
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
