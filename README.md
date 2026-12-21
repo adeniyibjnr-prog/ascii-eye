@@ -52,6 +52,4 @@ const EYE_SIZE = 0.44; // how big the eye is
 
 ---
 
-made by **niyi** · [@cyz_niy1](https://instagram.com/cyz_niy1)
-
-if this eye followed you, you have been perceived. have a nice day
+ have a nice day
